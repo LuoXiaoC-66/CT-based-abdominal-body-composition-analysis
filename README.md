@@ -4,6 +4,19 @@
 nnU-Net V2 2D 模型，将 DICOM 图像转换、批量分割、体积与平均 CT 值统计整合为
 三个独立流程，适合非计算机专业人员使用。
 
+## 下载 Windows 便携版
+
+不想配置 Python 环境的用户，请前往
+[Releases](https://github.com/LuoXiaoC-66/CT-based-abdominal-body-composition-analysis/releases)
+下载：
+
+```text
+CTBodyComposition-v2.0.0-Windows-x64.zip
+```
+
+下载后完整解压，双击 `AutoSegment.exe` 即可运行。不要直接在压缩包内运行。
+首次使用自动分割时，软件需要联网安装 PyTorch 和 nnUNet V2。
+
 ## 主要功能
 
 ### 1. 图像转换与定位
@@ -187,10 +200,28 @@ PySide6。自动分割子进程会自行检测并使用 nnUNet 环境。
 ├─ sample_data/                 # 示例 DICOM、图像和分割结果
 ├─ tests/                       # 冒烟测试和截图渲染脚本
 ├─ tools/                       # 示例数据及模型/推理检查工具
+├─ packaging/                   # Windows 发布包构建与发布脚本
 ├─ main.py                      # 程序入口
 ├─ requirements.txt
 ├─ start.bat
 └─ 启动软件.bat
+```
+
+## 构建 Windows 便携版
+
+建议在独立 Python 环境中执行：
+
+```powershell
+pip install -r packaging/requirements-build.txt
+python packaging/build_windows.py
+```
+
+构建产物位于 `dist/release/`。发布到 GitHub Releases：
+
+```powershell
+python packaging/publish_release.py `
+  dist/release/CTBodyComposition-v2.0.0-Windows-x64.zip `
+  dist/release/CTBodyComposition-v2.0.0-Windows-x64.zip.sha256
 ```
 
 ## 常见问题

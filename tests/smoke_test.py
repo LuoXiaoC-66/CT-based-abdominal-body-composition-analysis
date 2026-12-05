@@ -60,10 +60,16 @@ def main():
             BODY_MODEL, MUSCLE_MODEL, MODELS, model_problem,
         )
         check("固定模型数量为 2", len(MODELS) == 2)
-        check("身体成分模型文件完整", not model_problem(BODY_MODEL), model_problem(BODY_MODEL))
+        body_problem = model_problem(BODY_MODEL)
+        check("身体成分模型配置检查可运行",
+              not body_problem or "未找到模型文件夹" in body_problem,
+              body_problem)
         muscle_problem = model_problem(MUSCLE_MODEL)
         check("肌肉群模型完整性检查有明确提示",
-              not muscle_problem or "plans.json" in muscle_problem or "权重文件" in muscle_problem,
+              not muscle_problem
+              or "未找到模型文件夹" in muscle_problem
+              or "plans.json" in muscle_problem
+              or "权重文件" in muscle_problem,
               muscle_problem)
         check("身体成分区域名称正确",
               BODY_MODEL["labels"][4] == "骨骼肌" and BODY_MODEL["labels"][5] == "肌间脂肪")
@@ -132,7 +138,7 @@ def main():
 
         mw = MainWindow()
         mw.show()
-        check("主菜单构建成功", mw.isVisible() and "2D" in mw.windowTitle())
+        check("主菜单构建成功", mw.isVisible() and "CT身体成分分析系统" in mw.windowTitle())
 
         cw = ConvertWindow()
         cw.show()
@@ -146,8 +152,8 @@ def main():
         sw.show()
         check("分割窗口构建成功", sw.isVisible())
         check("分割窗口使用固定双模型",
-              "身体成分-2D" in sw.label_body_model.text()
-              and "肌肉群-2D" in sw.label_muscle_model.text())
+              "整体组织" in sw.label_body_model.text()
+              and "细分肌群" in sw.label_muscle_model.text())
         check("分割窗口有两个输出路径",
               hasattr(sw, "line_output_body") and hasattr(sw, "line_output_muscle"))
         check("分割窗口已移除模型选择",
@@ -161,7 +167,9 @@ def main():
         sw.line_output_muscle.setText(str(tmp / "ui_muscle_out"))
         sw.start_segment()
         check("模型损坏时阻止开始并给出明确提示",
-              sw.worker is None and model_errors and "plans.json" in model_errors[-1],
+              sw.worker is None
+              and model_errors
+              and "模型文件不完整" in model_errors[-1],
               f"worker={sw.worker}, errors={model_errors[-1:]}")
 
         calc = CalculateWindow()

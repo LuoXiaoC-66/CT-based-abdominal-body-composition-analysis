@@ -11,11 +11,11 @@ nnU-Net V2 2D 模型，将 DICOM 图像转换、批量分割、体积与平均 C
 下载：
 
 ```text
-CTBodyComposition-v2.0.0-Windows-x64.zip
+CTBodyComposition-v2.1.0-Windows-x64.zip
 ```
 
 下载后完整解压，双击 `AutoSegment.exe` 即可运行。不要直接在压缩包内运行。
-首次使用自动分割时，软件需要联网安装 PyTorch 和 nnUNet V2。
+便携版已内置完整的 CPU 推理环境，首次自动分割无需联网安装或配置 Python。
 
 ## 主要功能
 
@@ -95,7 +95,7 @@ CTBodyComposition-v2.0.0-Windows-x64.zip
 - Python 3.10 或更高版本（源码运行）
 - 建议 8 GB 及以上内存
 - NVIDIA 显卡可选；有可用 CUDA 环境时可启用 GPU 加速
-- 如果本机未配置 nnUNet 环境，首次自动安装需要联网
+- 源码运行时如果本机未配置 nnUNet 环境，首次自动安装需要联网
 
 ## 获取源码
 
@@ -178,7 +178,7 @@ PySide6。自动分割子进程会自行检测并使用 nnUNet 环境。
 1. 选择第一步得到的病例 NRRD 文件夹。
 2. 分别选择整体组织和细分肌群的输出文件夹。
 3. 点击“开始分割”。
-4. 首次使用若未检测到 nnUNet 环境，按提示点击“自动配置环境”。
+4. Windows 便携版会直接使用内置 CPU 推理环境；源码运行时可自动配置环境。
 5. 分割完成后，两个输出文件夹中应分别包含与输入病例同名的 `.nrrd` 文件。
 
 ### 第三步：数据计算
@@ -220,8 +220,8 @@ python packaging/build_windows.py
 
 ```powershell
 python packaging/publish_release.py `
-  dist/release/CTBodyComposition-v2.0.0-Windows-x64.zip `
-  dist/release/CTBodyComposition-v2.0.0-Windows-x64.zip.sha256
+  dist/release/CTBodyComposition-v2.1.0-Windows-x64.zip `
+  dist/release/CTBodyComposition-v2.1.0-Windows-x64.zip.sha256
 ```
 
 ## 常见问题
@@ -238,8 +238,8 @@ python packaging/publish_release.py `
 
 ### 提示使用 CPU
 
-未检测到可用 CUDA 时软件会使用 CPU，推理可以正常完成但速度较慢。更新 NVIDIA
-驱动后，可点击“自动配置环境”重新检测 PyTorch 和 GPU。
+Windows 便携版优先使用内置 CPU 环境，以保证无需额外配置。如本机已有可用 GPU
+nnUNet 环境，可在界面二中选择该环境。
 
 ### 多期相病例如何处理
 

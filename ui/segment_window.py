@@ -434,7 +434,7 @@ class SegmentWindow(QMainWindow):
     # ------------------------------------------------------------- 环境
     def _init_env_label(self):
         self.label_env.setText(
-            "开始分割时会自动检测；如本机未配置，可按提示自动安装或手动选择已有环境。")
+            "便携版已内置 CPU 推理环境，可直接分割；也可手动选择已有的 GPU 环境。")
 
     def _set_env_result(self, python_path, mode):
         self.python_path = python_path

@@ -120,12 +120,12 @@ def publish_release(token, release):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tag", default="v2.0.0")
-    parser.add_argument("--title", default="CT身体成分分析系统 v2.0.0 - Windows x64 便携版")
+    parser.add_argument("--tag", default="v2.1.0")
+    parser.add_argument("--title", default="CT身体成分分析系统 v2.1.0 - Windows x64 便携版")
     parser.add_argument(
         "--notes",
         type=Path,
-        default=Path(__file__).resolve().parent / "RELEASE_NOTES_v2.0.0.md",
+        default=Path(__file__).resolve().parent / "RELEASE_NOTES_v2.1.0.md",
     )
     parser.add_argument("assets", nargs="+", type=Path)
     args = parser.parse_args()

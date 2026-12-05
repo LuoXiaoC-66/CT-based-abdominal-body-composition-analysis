@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
 DEFAULT_MODELS = Path(r"F:\Medical\Python\AI-2D\models")
 DEFAULT_RUNTIME = Path(r"F:\Medical\Python\AI\dist\AutoSegment\runtime")
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 PACKAGE_NAME = f"CTBodyComposition-v{VERSION}-Windows-x64"
 
 
@@ -112,9 +112,11 @@ def zip_release(stage_root: Path):
             if not path.is_file():
                 continue
             arcname = Path(PACKAGE_NAME) / path.relative_to(stage_root)
+            # Model checkpoints are already compressed ZIP/pickle data. Compressing
+            # runtime DLLs and libraries substantially reduces the release size.
             compression = (
                 zipfile.ZIP_STORED
-                if path.suffix.lower() in {".pth", ".dll", ".pyd", ".exe"}
+                if path.suffix.lower() == ".pth"
                 else zipfile.ZIP_DEFLATED
             )
             handle.write(path, arcname.as_posix(), compress_type=compression)

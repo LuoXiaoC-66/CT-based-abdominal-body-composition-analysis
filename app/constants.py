@@ -21,7 +21,7 @@ MODELS_DIR = APP_DIR / "models"
 MODELS_CONFIG_PATH = APP_DIR / "models.json"
 
 APP_NAME = "CT身体成分分析系统"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 # 窗宽窗位预设（level, width）
 WINDOW_LEVEL_PRESETS = {

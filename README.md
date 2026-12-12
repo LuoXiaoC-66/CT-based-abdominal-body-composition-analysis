@@ -11,7 +11,7 @@ nnU-Net V2 2D 模型，将 DICOM 图像转换、批量分割、体积与平均 C
 下载：
 
 ```text
-CT身体成分分析系统-v2.2.0-Windows-x64-首次配置版.zip
+CTBodyComposition-v2.2.0-Windows-x64-FirstSetup.zip
 ```
 
 下载后完整解压，双击
@@ -244,6 +244,14 @@ powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Mode cpu
 若 Windows 显示“Internet 安全设置阻止打开”，这是下载 ZIP 的来源标记，不是软件联网要求。
 按[Windows 首次运行说明](docs/windows-first-run.md)解除 ZIP 锁定后重新解压即可。
 
+制作 Release 附件时，使用 ASCII 文件名并附上校验文件：
+
+```powershell
+$releaseZip = "dist/CTBodyComposition-v2.2.0-Windows-x64-FirstSetup.zip"
+Copy-Item "dist/CT身体成分分析系统-首次配置版-Windows-x64.zip" $releaseZip -Force
+(Get-FileHash -Algorithm SHA256 $releaseZip).Hash.ToLowerInvariant() |
+  Set-Content "$releaseZip.sha256" -Encoding ascii
+```
 
 构建完成后，可发布到 GitHub Releases。先安装 `packaging/requirements-build.txt` 中的工具，
 再执行：
@@ -252,8 +260,8 @@ powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Mode cpu
 python packaging/publish_release.py --tag v2.2.0 `
   --title "CT 身体成分分析系统 v2.2.0 - Windows x64 首次配置版" `
   --notes packaging/RELEASE_NOTES_v2.2.0.md `
-  dist/CT身体成分分析系统-v2.2.0-Windows-x64-首次配置版.zip `
-  dist/CT身体成分分析系统-v2.2.0-Windows-x64-首次配置版.zip.sha256
+  $releaseZip `
+  "$releaseZip.sha256"
 ```
 
 ## 常见问题

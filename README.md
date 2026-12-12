@@ -11,11 +11,14 @@ nnU-Net V2 2D 模型，将 DICOM 图像转换、批量分割、体积与平均 C
 下载：
 
 ```text
-CTBodyComposition-v2.1.0-Windows-x64.zip
+CT身体成分分析系统-v2.2.0-Windows-x64-首次配置版.zip
 ```
 
-下载后完整解压，双击 `AutoSegment.exe` 即可运行。不要直接在压缩包内运行。
-便携版已内置完整的 CPU 推理环境，首次自动分割无需联网安装或配置 Python。
+下载后完整解压，双击
+`CT身体成分分析系统.exe` 即可启动。首次分割时软件会先搜索本机已有的 nnUNet/PyTorch
+环境，并验证 GPU 算子；发现可用环境就直接复用，只有找不到可用环境时才联网安装。
+
+> 本目录是 `AI-2D` 专用版本。原版多模型软件位于同级的 `AI` 目录。
 
 ## 主要功能
 
@@ -178,7 +181,7 @@ PySide6。自动分割子进程会自行检测并使用 nnUNet 环境。
 1. 选择第一步得到的病例 NRRD 文件夹。
 2. 分别选择整体组织和细分肌群的输出文件夹。
 3. 点击“开始分割”。
-4. Windows 便携版会直接使用内置 CPU 推理环境；源码运行时可自动配置环境。
+4. 软件先检测本机已有的 nnUNet/PyTorch 环境；没有可用环境时才配置运行环境。
 5. 分割完成后，两个输出文件夹中应分别包含与输入病例同名的 `.nrrd` 文件。
 
 ### 第三步：数据计算
@@ -211,17 +214,46 @@ PySide6。自动分割子进程会自行检测并使用 nnUNet 环境。
 
 建议在独立 Python 环境中执行：
 
+首次配置版内含 GUI 和双 2D 模型，不预装数 GB 的 Python/PyTorch runtime。打开自动分割界面时，
+软件会先查找并验证本机已有环境；只有找不到可用环境时，用户点击“配置环境”才会联网安装。
+环境保存在当前用户的 `%LOCALAPPDATA%`，后续启动会复用。发布前需要将完整模型权重放入 `models/`。
+
+在 PowerShell 中运行：
+
 ```powershell
-pip install -r packaging/requirements-build.txt
-python packaging/build_windows.py
+# 完整离线版：随包预装 CUDA 12.6 runtime
+powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Mode gpu
+
+# 轻量首次配置版：用户点击“配置环境”后再下载适配 runtime
+powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Mode gpu -ConfigureOnFirstUse
+
+# 完整 CPU 离线版
+powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Mode cpu
 ```
 
-构建产物位于 `dist/release/`。发布到 GitHub Releases：
+首次配置版输出为 `dist/CT身体成分分析系统-首次配置版-Windows-x64.zip`。完整解压后运行
+`CT身体成分分析系统.exe`。打开自动分割界面时，软件会先尝试本机已有的推理环境；
+否则按 NVIDIA compute capability 选择 CUDA 12.6 或 CUDA 13.2 wheel，执行卷积算子验证，
+不兼容时再试候选版本，最后安装 CPU 版。GPU 运行时下载量较大，但只需配置一次。
+构建会先校验两个模型的 JSON 和 checkpoint；模型损坏时停止发布。
+
+已有但位于软件目录之外的 Python/nnUNet 虚拟环境，可将 `python.exe` 完整路径或环境目录
+逐行写入 `%LOCALAPPDATA%\CT身体成分分析系统\python-environments.txt`。软件会验证其中环境，
+只有 nnUNet、PyTorch 和实际推理设备检查通过后才会复用；失效路径会被忽略。
+
+若 Windows 显示“Internet 安全设置阻止打开”，这是下载 ZIP 的来源标记，不是软件联网要求。
+按[Windows 首次运行说明](docs/windows-first-run.md)解除 ZIP 锁定后重新解压即可。
+
+
+构建完成后，可发布到 GitHub Releases。先安装 `packaging/requirements-build.txt` 中的工具，
+再执行：
 
 ```powershell
-python packaging/publish_release.py `
-  dist/release/CTBodyComposition-v2.1.0-Windows-x64.zip `
-  dist/release/CTBodyComposition-v2.1.0-Windows-x64.zip.sha256
+python packaging/publish_release.py --tag v2.2.0 `
+  --title "CT 身体成分分析系统 v2.2.0 - Windows x64 首次配置版" `
+  --notes packaging/RELEASE_NOTES_v2.2.0.md `
+  dist/CT身体成分分析系统-v2.2.0-Windows-x64-首次配置版.zip `
+  dist/CT身体成分分析系统-v2.2.0-Windows-x64-首次配置版.zip.sha256
 ```
 
 ## 常见问题
@@ -238,8 +270,7 @@ python packaging/publish_release.py `
 
 ### 提示使用 CPU
 
-Windows 便携版优先使用内置 CPU 环境，以保证无需额外配置。如本机已有可用 GPU
-nnUNet 环境，可在界面二中选择该环境。
+便携版优先检测并复用本机已有的可用 GPU 环境。若无可用环境且配置失败，请查看运行日志。
 
 ### 多期相病例如何处理
 

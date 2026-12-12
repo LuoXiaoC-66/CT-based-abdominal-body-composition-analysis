@@ -26,8 +26,8 @@ from PySide6.QtWidgets import (
 from app.constants import APP_DIR
 from app.models_config import BODY_MODEL, MUSCLE_MODEL, models_ready
 from app.seg_env import (
-    check_python, current_python_has_nnunet, find_python_with_nnunet,
-    setup_nnunet_env,
+    RUNTIME_PYTHON, check_python, current_python_has_nnunet,
+    find_python_with_nnunet, setup_nnunet_env,
 )
 from app.segmentation import predict_two_models
 from app.style import make_button
@@ -45,34 +45,21 @@ class EnvDetectWorker(QThread):
 
     def run(self):
         try:
-            res = find_python_with_nnunet()
+            if current_python_has_nnunet():
+                ok, mode = check_python(sys.executable)
+                res = (None, mode) if ok else None
+            else:
+                res = find_python_with_nnunet()
         except Exception:  # noqa: BLE001
             res = None
         self.result.emit(res)
 
 
-class PythonCheckWorker(QThread):
-    """后台检查用户手动选择的 Python 是否带 nnUNet/torch。"""
-
-    result = Signal(bool, str)  # (是否可用, 'GPU'/'CPU')
-
-    def __init__(self, python_path: str, parent=None):
-        super().__init__(parent)
-        self.python_path = python_path
-
-    def run(self):
-        try:
-            ok, mode = check_python(self.python_path)
-        except Exception:  # noqa: BLE001
-            ok, mode = False, ""
-        self.result.emit(ok, mode)
-
-
 class EnvSetupWorker(QThread):
-    """后台自动配置 nnUNet 环境。"""
+    """Download and install a GPU-matched private nnUNet environment."""
 
     log = Signal(str)
-    result = Signal(bool, str, str)  # (是否成功, python路径, 错误信息)
+    result = Signal(bool, str, str, str)  # success, python, mode, error
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -83,11 +70,16 @@ class EnvSetupWorker(QThread):
 
     def run(self):
         try:
-            ok, py, err = setup_nnunet_env(
+            ok, python_path, error = setup_nnunet_env(
                 log_cb=self.log.emit, should_stop=lambda: self._stop)
-        except Exception as e:  # noqa: BLE001
-            ok, py, err = False, "", str(e)
-        self.result.emit(ok, py, err)
+            mode = ""
+            if ok:
+                ok, mode = check_python(python_path)
+                if not ok:
+                    error = "环境安装后验证失败，请检查网络或显卡驱动。"
+            self.result.emit(ok, python_path, mode, error)
+        except Exception as error:  # noqa: BLE001
+            self.result.emit(False, "", "", str(error))
 
 
 class SegmentWorker(QThread):
@@ -177,40 +169,70 @@ class SegmentWorker(QThread):
 
     def _run_subprocess(self):
         """用检测到的 nnUNet Python 子进程运行两个模型。"""
-        body_fd, body_json = tempfile.mkstemp(suffix="_body.json")
-        muscle_fd, muscle_json = tempfile.mkstemp(suffix="_muscle.json")
+        frozen_runtime = (
+            bool(getattr(sys, "frozen", False))
+            and Path(self.python).resolve() == RUNTIME_PYTHON.resolve()
+        )
+        body_json = muscle_json = None
         try:
-            with os.fdopen(body_fd, "w", encoding="utf-8") as f:
-                json.dump(self.body_model, f, ensure_ascii=False)
-            with os.fdopen(muscle_fd, "w", encoding="utf-8") as f:
-                json.dump(self.muscle_model, f, ensure_ascii=False)
-
-            cmd = [
-                self.python,
-                str(_INFER_SCRIPT),
-                body_json,
-                muscle_json,
-                self.input_dir,
-                self.output_body,
-                self.output_muscle,
-            ]
-            if self.save_probabilities:
-                cmd.append("--save-prob")
-            if self.overwrite:
-                cmd.append("--overwrite")
-            cmd += ["--device", self.device]
+            if frozen_runtime:
+                cmd = [
+                    self.python,
+                    "-c",
+                    "import os,sys; sys.path.insert(0,os.path.join(os.getcwd(),'app')); "
+                    "from nnunet_infer_script import main_from_stdin; main_from_stdin()",
+                ]
+                stdin_payload = {
+                    "body_model": self.body_model,
+                    "muscle_model": self.muscle_model,
+                    "input_dir": self.input_dir,
+                    "output_body": self.output_body,
+                    "output_muscle": self.output_muscle,
+                    "save_probabilities": self.save_probabilities,
+                    "overwrite": self.overwrite,
+                    "device": self.device,
+                }
+            else:
+                body_fd, body_json = tempfile.mkstemp(suffix="_body.json")
+                muscle_fd, muscle_json = tempfile.mkstemp(suffix="_muscle.json")
+                with os.fdopen(body_fd, "w", encoding="utf-8") as f:
+                    json.dump(self.body_model, f, ensure_ascii=False)
+                with os.fdopen(muscle_fd, "w", encoding="utf-8") as f:
+                    json.dump(self.muscle_model, f, ensure_ascii=False)
+                cmd = [self.python, str(_INFER_SCRIPT)]
+                cmd += [
+                    body_json,
+                    muscle_json,
+                    self.input_dir,
+                    self.output_body,
+                    self.output_muscle,
+                ]
+                if self.save_probabilities:
+                    cmd.append("--save-prob")
+                if self.overwrite:
+                    cmd.append("--overwrite")
+                cmd += ["--device", self.device]
 
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                stdin=subprocess.PIPE if frozen_runtime else None,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 creationflags=flags,
+                cwd=str(APP_DIR) if frozen_runtime else None,
             )
             self._proc = proc
+            if frozen_runtime:
+                try:
+                    proc.stdin.write(json.dumps(stdin_payload, ensure_ascii=False))
+                    proc.stdin.close()
+                except Exception:
+                    self._reap(proc)
+                    raise
             finished = False
             q = queue.Queue()
 
@@ -270,18 +292,26 @@ class SegmentWorker(QThread):
                     break
 
             if not finished:
+                # EOF only means the pipe closed; reap the process before
+                # reporting its exit status so it is never shown as None.
+                self._reap(proc)
                 if self._stop:
                     self.log.emit("已停止。")
                     self.done.emit({"body": self._last_done, "muscle": 0})
                 elif proc.returncode != 0:
-                    self.failed.emit(f"nnUNet 进程异常退出（代码 {proc.returncode}）。")
+                    self.failed.emit(
+                        f"nnUNet 进程异常退出（代码 {proc.returncode}）。"
+                    )
                 else:
                     self.failed.emit("nnUNet 进程未正常完成。")
-            self._reap(proc)
+            else:
+                self._reap(proc)
         except Exception as e:  # noqa: BLE001
             self.failed.emit(f"启动 nnUNet 环境失败：{e}")
         finally:
             for path in (body_json, muscle_json):
+                if path is None:
+                    continue
                 try:
                     os.unlink(path)
                 except OSError:
@@ -300,13 +330,15 @@ class SegmentWindow(QMainWindow):
         self.python_path = None
         self._env_worker = None
         self._setup_worker = None
-        self._check_worker = None
+        self._env_checked = False
         self._env_mode = ""
         self._env_mode_python = None
+        self._env_dialog = None
         self._seg_dialog = None
 
         self._build_ui()
         self._init_env_label()
+        self._detect_environment()
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self):
@@ -337,15 +369,10 @@ class SegmentWindow(QMainWindow):
         self.label_env = QLabel("")
         self.label_env.setWordWrap(True)
         env_row.addWidget(self.label_env, 1)
-        self.btn_detect = make_button("自动检测")
-        self.btn_detect.clicked.connect(self.detect_env)
-        self.btn_setup = make_button("自动配置环境", "primary")
+        self.btn_setup = make_button("配置环境", "primary")
+        self.btn_setup.setToolTip("检测本机 NVIDIA 显卡并安装匹配的 nnUNet 推理环境")
         self.btn_setup.clicked.connect(self.setup_env)
-        self.btn_choose = make_button("手动选择…")
-        self.btn_choose.clicked.connect(self.choose_env)
-        env_row.addWidget(self.btn_detect)
         env_row.addWidget(self.btn_setup)
-        env_row.addWidget(self.btn_choose)
         mb.addLayout(env_row)
         root.addWidget(box_model)
 
@@ -433,126 +460,96 @@ class SegmentWindow(QMainWindow):
 
     # ------------------------------------------------------------- 环境
     def _init_env_label(self):
-        self.label_env.setText(
-            "便携版已内置 CPU 推理环境，可直接分割；也可手动选择已有的 GPU 环境。")
+        self.label_env.setText("正在查找已配置的 nnUNet 环境…")
 
     def _set_env_result(self, python_path, mode):
         self.python_path = python_path
         self._env_mode = mode
         self._env_mode_python = python_path
 
-    def detect_env(self):
-        if self._env_worker is not None and self._env_worker.isRunning():
-            return
-        dlg = ProgressDialog("正在检测", "正在查找可用的 nnUNet 运行环境…", self)
-        self._env_dialog = dlg
+    def _detect_environment(self):
+        self.btn_start.setEnabled(False)
+        self.label_env.setText("正在查找已配置的 nnUNet 环境…")
+        self._env_dialog = ProgressDialog(
+            "正在检测运行环境",
+            "正在检查本机已配置的 nnUNet 和 PyTorch 环境，并验证 GPU/CPU 算子。",
+            self,
+        )
         worker = EnvDetectWorker()
-        worker.result.connect(lambda res: (dlg.accept(), self._on_env_detected(res)))
+        worker.result.connect(self._on_environment_detected)
         worker.start()
         self._env_worker = worker
 
-    def _on_env_detected(self, res):
-        if res:
-            py, mode = res
-            self._set_env_result(py, mode)
-            self.label_env.setText(f"已找到：{py}（{mode}）")
-        else:
-            self._set_env_result(None, "")
-            self.label_env.setText(
-                "未找到 nnUNet 环境，可点击“自动配置环境”或“手动选择…”指定已有环境。")
-
-    def choose_env(self):
-        py, _ = QFileDialog.getOpenFileName(
-            self, "选择安装了 nnUNet 的 python.exe", "", "python.exe")
-        if not py:
-            return
-        self._check_python_async(py, self._on_manual_env_checked)
-
-    def _check_python_async(self, python_path, callback):
-        if self._check_worker is not None and self._check_worker.isRunning():
-            return
-        dlg = ProgressDialog(
-            "正在检测环境", "正在检查所选 Python 中的 nnUNet 与 PyTorch…", self)
-        self._check_dialog = dlg
-        worker = PythonCheckWorker(python_path)
-        worker.result.connect(
-            lambda ok, mode: (dlg.accept(), callback(python_path, ok, mode)))
-        worker.start()
-        self._check_worker = worker
-
-    def _on_manual_env_checked(self, python_path, ok, mode):
-        if ok:
+    def _on_environment_detected(self, result):
+        self._env_checked = True
+        if self._env_dialog is not None:
+            self._env_dialog.accept()
+            self._env_dialog = None
+        self.btn_setup.setEnabled(True)
+        if result and result[1] in ("GPU", "CPU"):
+            python_path, mode = result
             self._set_env_result(python_path, mode)
-            self.label_env.setText(f"已选择：{python_path}（{mode}）")
+            runtime_name = "当前 Python 环境" if python_path is None else python_path
+            self.label_env.setText(f"{mode} · {runtime_name}")
+            self.label_env.setToolTip(runtime_name)
+            self.btn_start.setEnabled(True)
         else:
             self._set_env_result(None, "")
-            QMessageBox.warning(
-                self, "提示",
-                "所选 Python 中未检测到 nnUNet V2 / PyTorch，请选择训练环境中的 python.exe。")
+            self.label_env.setText("运行环境尚未配置；点击“配置环境”下载并安装适配环境。")
+            self.btn_start.setEnabled(False)
 
     def setup_env(self):
         if self._setup_worker is not None and self._setup_worker.isRunning():
             return
-        dlg = ProgressDialog(
-            "正在配置环境",
-            "正在检测并自动安装 nnUNet 运行环境（首次需要联网，可能耗时较长）…",
+        self.btn_setup.setEnabled(False)
+        self.btn_start.setEnabled(False)
+        self.label_env.setText("正在为此电脑配置推理环境…")
+        self.log_view.clear()
+        self._setup_dialog = ProgressDialog(
+            "正在配置推理环境",
+            "正在检测显卡并准备适配的 PyTorch / nnUNet 环境。GPU 运行时下载较大，可随时停止。",
             self,
             cancellable=True,
         )
-        self._setup_dialog = dlg
-        worker = EnvSetupWorker()
-        dlg.cancel_requested.connect(worker.request_stop)
-        worker.log.connect(
-            lambda msg: (dlg.set_message(_ANSI_RE.sub("", msg)),
-                         self.log_view.appendPlainText(_ANSI_RE.sub("", msg))))
-        worker.result.connect(
-            lambda ok, py, err: (dlg.accept(), self._on_setup_done(ok, py, err)))
+        worker = EnvSetupWorker(self)
+        self._setup_dialog.cancel_requested.connect(worker.request_stop)
+        worker.log.connect(self._on_setup_log)
+        worker.result.connect(self._on_setup_finished)
         worker.start()
         self._setup_worker = worker
 
-    def _on_setup_done(self, ok: bool, py: str, err: str):
-        if ok:
-            self.python_path = py
-            self._env_mode = ""
-            self._env_mode_python = None
-            self.label_env.setText(f"环境已配置：{py}，正在检测推理设备…")
-            self.log_view.appendPlainText("nnUNet 环境配置完成，正在检测推理设备。")
-            self._check_python_async(py, self._on_setup_env_checked)
-        else:
-            self.label_env.setText("nnUNet 环境配置未完成")
-            clean_err = _ANSI_RE.sub("", err or "")
-            self.log_view.appendPlainText(f"配置未完成：{clean_err}")
-            if "已取消" in clean_err:
-                QMessageBox.information(self, "已取消", "已取消自动配置，可稍后重试。")
-            else:
-                QMessageBox.critical(
-                    self, "配置失败",
-                    f"自动配置 nnUNet 环境失败：\n{clean_err}\n\n"
-                    "可点击“手动选择…”指定已有训练环境的 python.exe。")
+    def _on_setup_log(self, message):
+        clean = _ANSI_RE.sub("", message or "")
+        self.log_view.appendPlainText(clean)
+        if self._setup_dialog is not None:
+            self._setup_dialog.set_message(clean)
 
-    def _on_setup_env_checked(self, python_path, ok, mode):
-        if ok:
+    def _on_setup_finished(self, ok, python_path, mode, error):
+        if self._setup_dialog is not None:
+            self._setup_dialog.accept()
+            self._setup_dialog = None
+        self.btn_setup.setEnabled(True)
+        self._env_checked = True
+        if ok and mode in ("GPU", "CPU"):
             self._set_env_result(python_path, mode)
-            self.label_env.setText(f"环境已就绪：{python_path}（{mode}）")
-            msg = f"nnUNet 运行环境已就绪，将使用 {mode} 进行分割。"
-            if mode == "CPU":
-                msg += "\n\n注意：CPU 推理速度较慢，每个病例可能需要数分钟。"
-            QMessageBox.information(self, "配置完成", msg)
-        else:
-            self._env_mode = ""
-            self.label_env.setText("环境已安装，但未通过 PyTorch / nnUNet 检测")
-            QMessageBox.warning(
-                self, "环境异常",
-                "环境已安装，但未通过 PyTorch / nnUNet 检测，请重新自动配置或手动选择环境。")
+            self.label_env.setText(f"{mode} · {python_path}")
+            self.label_env.setToolTip(python_path)
+            self.btn_start.setEnabled(True)
+            self.log_view.appendPlainText(f"环境配置完成：{mode} · {python_path}")
+            return
+        self._set_env_result(None, "")
+        if "已取消" in (error or ""):
+            self.label_env.setText("环境配置已取消；点击“配置环境”可继续。")
+            self.btn_start.setEnabled(False)
+            return
+        self.label_env.setText("环境配置失败，可检查网络后重试。")
+        self.btn_start.setEnabled(False)
+        clean_error = _ANSI_RE.sub("", error or "环境安装后验证失败。")
+        self.log_view.appendPlainText(clean_error)
+        QMessageBox.critical(self, "环境配置失败", clean_error)
 
     def _resolve_device_mode(self, python) -> str:
         """根据已缓存的环境检测结果确定 GPU/CPU。"""
-        if python is None:
-            try:
-                import torch  # noqa: PLC0415
-                return "GPU" if torch.cuda.is_available() else "CPU"
-            except Exception:  # noqa: BLE001
-                return ""
         if self._env_mode_python == python and self._env_mode in ("GPU", "CPU"):
             return self._env_mode
         return ""
@@ -609,53 +606,16 @@ class SegmentWindow(QMainWindow):
             QMessageBox.warning(self, "提示", "输入文件夹中没有 NRRD 文件。")
             return
 
-        if current_python_has_nnunet():
-            self._begin_seg(None)
+        if not self._env_checked:
+            QMessageBox.information(self, "运行环境检测中", "正在检查已安装的推理环境，请稍候再开始分割。")
             return
-        if self.python_path:
-            if self._env_mode_python == self.python_path:
-                self._begin_seg(self.python_path)
-            else:
-                self._check_python_async(self.python_path, self._on_start_env_checked)
+        if self._env_mode in ("GPU", "CPU"):
+            self._begin_seg(self.python_path)
             return
-
-        dlg = ProgressDialog("正在检测", "正在查找可用的 nnUNet 运行环境…", self)
-        self._env_dialog = dlg
-        worker = EnvDetectWorker()
-        worker.result.connect(lambda res: (dlg.accept(), self._on_detect_for_start(res)))
-        worker.start()
-        self._env_worker = worker
-
-    def _on_start_env_checked(self, python_path, ok, mode):
-        if ok:
-            self._set_env_result(python_path, mode)
-            self.label_env.setText(f"已找到：{python_path}（{mode}）")
-            self._begin_seg(python_path)
-        else:
-            self._set_env_result(None, "")
-            self._on_detect_for_start(None)
-
-    def _on_detect_for_start(self, res):
-        if res:
-            py, mode = res
-            self._set_env_result(py, mode)
-            self.label_env.setText(f"已找到：{py}（{mode}）")
-            self._begin_seg(py)
-            return
-
-        self._set_env_result(None, "")
-        self.label_env.setText("未找到 nnUNet 环境")
-        ans = QMessageBox.question(
-            self, "未找到 nnUNet 环境",
-            "未找到可用的 nnUNet 运行环境。\n\n"
-            "是否现在自动安装？\n"
-            "软件会自动安装 PyTorch + nnUNet V2，首次需要联网并可能耗时较长。")
-        if ans == QMessageBox.StandardButton.Yes:
-            self.setup_env()
-        else:
-            QMessageBox.warning(
-                self, "提示",
-                "请点击“自动配置环境”自动安装，或“手动选择…”指定已有训练环境的 python.exe。")
+        QMessageBox.critical(
+            self, "运行环境不可用",
+            "未检测到可用的内置 nnUNet 运行环境。请确认软件包中的 runtime 目录完整，"
+            "然后重新解压软件包。")
 
     def _begin_seg(self, python):
         input_dir = self.line_input.text().strip()
@@ -665,20 +625,19 @@ class SegmentWindow(QMainWindow):
         total_steps = total_cases * 2
 
         mode = self._resolve_device_mode(python)
-        if mode == "GPU":
-            QMessageBox.information(self, "推理设备", "将使用 GPU 进行分割。")
-        elif mode == "CPU":
+        if mode not in ("GPU", "CPU"):
+            self._set_env_result(None, "")
+            self._env_checked = False
+            self.label_env.setText("设备状态未确认，正在重新检测…")
+            self._detect_environment()
+            return
+        if mode == "CPU":
             ans = QMessageBox.question(
                 self, "推理设备",
                 "当前使用 CPU 进行分割，预测时间可能较长（每个病例可能需要数分钟）。\n"
                 "两个 2D 模型会依次运行，是否继续？")
             if ans != QMessageBox.StandardButton.Yes:
                 return
-        else:
-            QMessageBox.warning(
-                self, "无法确认推理设备",
-                "未能确认当前环境是否支持 GPU，将继续执行；若 GPU 不可用，程序可能自动使用 CPU。")
-
         self.log_view.clear()
         self.log_view.appendPlainText(f"输入文件夹共 {total_cases} 例，每个病例运行 2 个模型。")
         self.progress.setVisible(True)
@@ -693,7 +652,7 @@ class SegmentWindow(QMainWindow):
             output_muscle,
             BODY_MODEL,
             MUSCLE_MODEL,
-            "auto",
+            "cuda" if mode == "GPU" else "cpu",
             self.check_prob.isChecked(),
             self.check_overwrite.isChecked(),
             python=python,
@@ -706,11 +665,18 @@ class SegmentWindow(QMainWindow):
         )
         self._seg_dialog = dlg
         dlg.cancel_requested.connect(self.stop_segment)
-        self.worker.log.connect(self.log_view.appendPlainText)
+        self.worker.log.connect(self._on_segment_log)
         self.worker.progress.connect(self._on_segment_progress)
         self.worker.done.connect(lambda result: (dlg.accept(), self._on_done(result)))
         self.worker.failed.connect(lambda msg: (dlg.accept(), self._on_failed(msg)))
         self.worker.start()
+
+    def _on_segment_log(self, message: str):
+        self.log_view.appendPlainText(message)
+        if "正在切换 CPU" in message:
+            self._env_mode = "CPU"
+            runtime_name = "当前 Python 环境" if self.python_path is None else self.python_path
+            self.label_env.setText(f"CPU · {runtime_name}（GPU 不兼容，已回退）")
 
     def _on_segment_progress(self, done: int, total: int, message: str):
         self.progress.setValue(done)
@@ -730,8 +696,7 @@ class SegmentWindow(QMainWindow):
         for widget in (
             self.line_input, self.line_output_body, self.line_output_muscle,
             self.btn_in, self.btn_out_body, self.btn_out_muscle,
-            self.check_prob, self.check_overwrite,
-            self.btn_detect, self.btn_setup, self.btn_choose,
+            self.check_prob, self.check_overwrite, self.btn_setup,
         ):
             widget.setEnabled(not running)
 
@@ -742,10 +707,15 @@ class SegmentWindow(QMainWindow):
         muscle = int(result.get("muscle", 0) or 0)
         self._set_running(False)
         self.progress.setValue(self.progress.maximum())
-        self.label_state.setText(
-            f"分割结束：身体成分成功 {body} 例，肌肉群成功 {muscle} 例。")
-        self.log_view.appendPlainText(
-            f"完成：身体成分 {body} 例，肌肉群 {muscle} 例；详细结果见上方日志。")
+        total_cases = self.progress.maximum() // 2
+        summary = f"身体成分成功 {body}/{total_cases} 例，肌肉群成功 {muscle}/{total_cases} 例。"
+        if body != total_cases or muscle != total_cases:
+            self.label_state.setText(f"分割结束，但有病例失败：{summary}")
+            self.log_view.appendPlainText(f"分割未全部成功：{summary} 请检查上方失败病例日志。")
+            QMessageBox.warning(self, "部分病例分割失败", f"{summary}\n请查看运行日志中的具体错误。")
+        else:
+            self.label_state.setText(f"分割完成：{summary}")
+            self.log_view.appendPlainText(f"全部病例分割成功：{summary}")
 
     def _on_failed(self, msg: str):
         self._set_running(False)

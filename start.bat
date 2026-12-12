@@ -1,5 +1,4 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
 rem Select a Python environment that already contains the GUI dependencies.
 set "PY="
@@ -7,17 +6,17 @@ set "PYARGS="
 set "CHECK_IMPORTS=import PySide6, numpy, pandas, openpyxl, SimpleITK, pydicom"
 
 if exist "D:\Install\Anaconda\python.exe" (
-    "D:\Install\Anaconda\python.exe" -c "%CHECK_IMPORTS%" >nul 2>nul
+    "D:\Install\Anaconda\python.exe" -c "%CHECK_IMPORTS%"
     if not errorlevel 1 set "PY=D:\Install\Anaconda\python.exe"
 )
 
 if not defined PY (
-    python -c "%CHECK_IMPORTS%" >nul 2>nul
+    python -c "%CHECK_IMPORTS%"
     if not errorlevel 1 set "PY=python"
 )
 
 if not defined PY (
-    py -3.13 -c "%CHECK_IMPORTS%" >nul 2>nul
+    py -3.13 -c "%CHECK_IMPORTS%"
     if not errorlevel 1 (
         set "PY=py"
         set "PYARGS=-3.13"
@@ -25,7 +24,7 @@ if not defined PY (
 )
 
 if not defined PY (
-    py -3.12 -c "%CHECK_IMPORTS%" >nul 2>nul
+    py -3.12 -c "%CHECK_IMPORTS%"
     if not errorlevel 1 (
         set "PY=py"
         set "PYARGS=-3.12"
@@ -33,7 +32,7 @@ if not defined PY (
 )
 
 if not defined PY (
-    py -3.11 -c "%CHECK_IMPORTS%" >nul 2>nul
+    py -3.11 -c "%CHECK_IMPORTS%"
     if not errorlevel 1 (
         set "PY=py"
         set "PYARGS=-3.11"
@@ -41,7 +40,7 @@ if not defined PY (
 )
 
 if not defined PY (
-    py -3.10 -c "%CHECK_IMPORTS%" >nul 2>nul
+    py -3.10 -c "%CHECK_IMPORTS%"
     if not errorlevel 1 (
         set "PY=py"
         set "PYARGS=-3.10"

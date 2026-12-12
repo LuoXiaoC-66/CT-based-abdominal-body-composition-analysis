@@ -46,6 +46,7 @@ def predict_folder(
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     log_cb: Optional[Callable[[str], None]] = None,
     should_stop: Optional[Callable[[], bool]] = None,
+    device_state: Optional[dict] = None,
 ) -> int:
     """对输入文件夹内所有 NRRD 执行 nnUNet 推理，结果保存为同名 .nrrd。
 
@@ -76,12 +77,16 @@ def predict_folder(
     _log(f"正在加载模型：{model.get('name', '')}")
     _log(f"模型文件夹：{model_folder}")
     import torch
-    if device == "auto":
+    if device_state and device_state.get("device") == "cpu":
+        dev = torch.device("cpu")
+    elif device == "auto":
         dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     elif device == "cuda":
         dev = torch.device("cuda")
     else:
         dev = torch.device("cpu")
+        if device_state is not None:
+            device_state["device"] = "cpu"
     # 按实际版本签名构造预测器，兼容不同 nnunetv2 版本
     init_params = set(inspect.signature(nnUNetPredictor.__init__).parameters)
     init_kwargs = {"verbose": False, "device": dev}
@@ -92,6 +97,40 @@ def predict_folder(
     predictor = nnUNetPredictor(**init_kwargs)
     predictor.initialize_from_trained_model_folder(model_folder, use_folds=folds, checkpoint_name=checkpoint)
     _log(f"模型加载完成，推理设备：{dev}")
+
+    def retry_on_cpu():
+        nonlocal predictor, dev
+        _log("检测到当前 NVIDIA 显卡不支持所需 CUDA 内核，正在切换 CPU 并重新加载模型。")
+        del predictor
+        if torch.cuda.is_available():
+            try:
+                torch.cuda.empty_cache()
+            except Exception:  # noqa: BLE001
+                pass
+        dev = torch.device("cpu")
+        if device_state is not None:
+            device_state["device"] = "cpu"
+        cpu_kwargs = dict(init_kwargs)
+        cpu_kwargs["device"] = dev
+        if "perform_everything_on_device" in init_params:
+            cpu_kwargs["perform_everything_on_device"] = False
+        predictor = nnUNetPredictor(**cpu_kwargs)
+        predictor.initialize_from_trained_model_folder(
+            model_folder, use_folds=folds, checkpoint_name=checkpoint)
+        _log("CPU 模型加载完成，将使用 CPU 继续推理。")
+
+    def is_cuda_kernel_unsupported(error):
+        message = str(error).lower()
+        return dev.type == "cuda" and any(
+            marker in message for marker in (
+                "no kernel image is available",
+                "cudaerrornokernelimagefordevice",
+                "no kernel image available",
+                "invalid device function",
+                "no kernel found to launch",
+                "cudnn_status_arch_mismatch",
+                "not compatible with the current gpu",
+            ))
 
     # 按实际版本签名准备 predict_from_files 参数（新旧版本参数名不同）
     predict_params = set(inspect.signature(predictor.predict_from_files).parameters)
@@ -139,8 +178,13 @@ def predict_folder(
 
             # 输入：非 ASCII 路径时复制到 ASCII 临时目录（nnUNet 内部 SimpleITK 无法处理中文路径）
             src_path = str(f)
+            stage_stem = case_stem
             if not _is_ascii(str(f)):
-                staged_in = stage_in / f.name
+                # SimpleITK on Windows also mishandles Unicode basenames, even
+                # after the file has been copied into an ASCII-only directory.
+                stage_stem = f"case_{i:04d}"
+                suffix = ".nii.gz" if f.name.lower().endswith(".nii.gz") else f.suffix.lower()
+                staged_in = stage_in / f"{stage_stem}_0000{suffix}"
                 shutil.copy2(str(f), str(staged_in))
                 src_path = str(staged_in)
 
@@ -152,16 +196,22 @@ def predict_folder(
                     except OSError:
                         pass
 
-            out_truncated = str(stage_out / f"{case_stem}_nnunet_tmp")
+            out_truncated = str(stage_out / f"{stage_stem}_nnunet_tmp")
             try:
-                predictor.predict_from_files([[src_path]], [out_truncated], **predict_kwargs)
+                try:
+                    predictor.predict_from_files([[src_path]], [out_truncated], **predict_kwargs)
+                except Exception as e:
+                    if not is_cuda_kernel_unsupported(e):
+                        raise
+                    retry_on_cpu()
+                    predictor.predict_from_files([[src_path]], [out_truncated], **predict_kwargs)
             except Exception as e:  # noqa: BLE001
                 failed.append((f.name, str(e)))
                 _log(f"第 {i} 例预测异常：{e}")
                 continue
 
             # 输出扩展名可能是 .nii.gz 或 .nrrd（取决于模型 dataset.json 的 file_ending），按实际查找
-            candidates = sorted(stage_out.glob(f"{case_stem}_nnunet_tmp.*"))
+            candidates = sorted(stage_out.glob(f"{stage_stem}_nnunet_tmp.*"))
             candidates = [c for c in candidates if c.suffix.lower() in (".nrrd", ".nii.gz")]
             if not candidates:
                 failed.append((f.name, "未生成预测输出文件"))
@@ -231,6 +281,7 @@ def predict_two_models(
         return cb
 
     results = {"body": 0, "muscle": 0}
+    device_state = {"device": None}
 
     _log("========== 模型 1/2：身体成分-2D ==========")
     results["body"] = predict_folder(
@@ -243,6 +294,7 @@ def predict_two_models(
         progress_cb=_case_cb(0, body_model.get("name", "身体成分")),
         log_cb=log_cb,
         should_stop=should_stop,
+        device_state=device_state,
     )
     if should_stop and should_stop():
         _log("已停止：肌肉群模型未执行。")
@@ -259,5 +311,6 @@ def predict_two_models(
         progress_cb=_case_cb(len(files), muscle_model.get("name", "肌肉群")),
         log_cb=log_cb,
         should_stop=should_stop,
+        device_state=device_state,
     )
     return results

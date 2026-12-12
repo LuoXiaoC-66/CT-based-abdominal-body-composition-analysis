@@ -16,6 +16,7 @@ stdout 以 JSON Lines 输出：
     {"type":"error","message":"..."}
 """
 import argparse
+import io
 import json
 import sys
 from pathlib import Path
@@ -34,6 +35,36 @@ def emit(obj):
     print(json.dumps(obj, ensure_ascii=False), flush=True)
 
 
+def run_payload(payload):
+    try:
+        body_model = payload["body_model"]
+        muscle_model = payload["muscle_model"]
+        from app.segmentation import predict_two_models
+
+        def progress(i, n, msg):
+            emit({"type": "progress", "done": i, "total": n, "message": msg})
+
+        def log(msg):
+            emit({"type": "log", "message": msg})
+
+        result = predict_two_models(
+            payload["input_dir"],
+            payload["output_body"],
+            payload["output_muscle"],
+            body_model,
+            muscle_model,
+            device=payload.get("device", "auto"),
+            save_probabilities=payload.get("save_probabilities", False),
+            overwrite=payload.get("overwrite", False),
+            progress_cb=progress,
+            log_cb=log,
+        )
+        emit({"type": "done", "count": result["body"], "count_muscle": result["muscle"]})
+    except Exception as e:  # noqa: BLE001
+        emit({"type": "error", "message": str(e)})
+        sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("body_model_json")
@@ -45,34 +76,23 @@ def main():
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--device", default="auto")
     args = parser.parse_args()
+    run_payload({
+        "body_model": json.loads(Path(args.body_model_json).read_text(encoding="utf-8")),
+        "muscle_model": json.loads(Path(args.muscle_model_json).read_text(encoding="utf-8")),
+        "input_dir": args.input_dir,
+        "output_body": args.output_body,
+        "output_muscle": args.output_muscle,
+        "save_probabilities": args.save_prob,
+        "overwrite": args.overwrite,
+        "device": args.device,
+    })
 
-    try:
-        body_model = json.loads(Path(args.body_model_json).read_text(encoding="utf-8"))
-        muscle_model = json.loads(Path(args.muscle_model_json).read_text(encoding="utf-8"))
-        from app.segmentation import predict_two_models
 
-        def progress(i, n, msg):
-            emit({"type": "progress", "done": i, "total": n, "message": msg})
-
-        def log(msg):
-            emit({"type": "log", "message": msg})
-
-        result = predict_two_models(
-            args.input_dir,
-            args.output_body,
-            args.output_muscle,
-            body_model,
-            muscle_model,
-            device=args.device,
-            save_probabilities=args.save_prob,
-            overwrite=args.overwrite,
-            progress_cb=progress,
-            log_cb=log,
-        )
-        emit({"type": "done", "count": result["body"], "count_muscle": result["muscle"]})
-    except Exception as e:  # noqa: BLE001
-        emit({"type": "error", "message": str(e)})
-        sys.exit(1)
+def main_from_stdin():
+    """Read UTF-8 inference configuration without Unicode argv paths."""
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    sys.stdin = io.StringIO("")
+    run_payload(payload)
 
 
 if __name__ == "__main__":

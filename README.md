@@ -7,6 +7,13 @@
 
 软件将 DICOM 转换、批量分割、体积与平均 CT 值统计整合为三个流程，适合非计算机专业人员使用。
 
+## 下载 Windows 版
+
+从 [GitHub Releases](https://github.com/LuoXiaoC-66/CT-based-abdominal-body-composition-analysis/releases)
+下载 `CT身体成分分析系统-v2.2.0-Windows-x64-首次配置版.zip`。完整解压后双击
+`CT身体成分分析系统.exe` 即可启动。首次分割时软件会先搜索本机已有的 nnUNet/PyTorch
+环境，并验证 GPU 算子；发现可用环境就直接复用，只有找不到可用环境时才联网安装。
+
 > 本目录是 `AI-2D` 专用版本。原版多模型软件位于同级的 `AI` 目录。
 
 ## 主要功能
@@ -22,8 +29,10 @@
    - 只需选择：病例 NRRD 输入文件夹、身体成分输出文件夹、肌肉群输出文件夹
    - 一键依次运行两个 2D 模型，批量处理全部病例
    - 两个输出文件夹中分别保存同名的 `.nrrd` 分割结果
-   - 自动检测 nnUNet 环境；首次使用可自动安装 PyTorch + nnUNet V2
-   - 自动判断 GPU/CPU，并在 CPU 模式下提示预计耗时较长
+   - 用户可点击“配置环境”，软件会检测显卡并安装匹配的 PyTorch/CUDA 环境
+   - 已配置环境保存在用户目录，后续启动自动复用
+   - GPU 内核不兼容时自动尝试其他可用 GPU 环境，最后回退 CPU
+   - CPU 模式会提示预计耗时较长
    - 支持停止任务，停止过程不会阻塞界面
 
 3. **③ 数据计算**
@@ -132,6 +141,38 @@ nnUNet 推理，通常不包含 PySide6。若 PyCharm 已打开本项目，修�
 
 本项目已在 `.idea/runConfigurations/main.xml` 中提供名为 `main` 的运行配置，
 其解释器固定为上述 Anaconda Python。
+
+## 构建 Windows 便携版
+
+首次配置版内含 GUI 和双 2D 模型，不预装数 GB 的 Python/PyTorch runtime。首次点击
+“配置环境”需要联网下载 Python 和适配本机的推理依赖；环境保存在当前用户的
+`%LOCALAPPDATA%`，后续启动会复用。发布前需要将完整模型权重放入 `models/`。
+
+在 PowerShell 中运行：
+
+```powershell
+# 完整离线版：随包预装 CUDA 12.6 runtime
+powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Mode gpu
+
+# 轻量首次配置版：用户点击“配置环境”后再下载适配 runtime
+powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Mode gpu -ConfigureOnFirstUse
+
+# 完整 CPU 离线版
+powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Mode cpu
+```
+
+首次配置版输出为 `dist/CT身体成分分析系统-首次配置版-Windows-x64.zip`。解压后运行
+`启动软件.bat`，进入自动分割界面点击“配置环境”。软件会先尝试本机已登记的训练环境；
+否则按 NVIDIA compute capability 选择 CUDA 12.6 或 CUDA 13.2 wheel，执行卷积算子验证，
+不兼容时再试候选版本，最后安装 CPU 版。GPU 运行时下载量较大，但只需配置一次。
+构建会先校验两个模型的 JSON 和 checkpoint；模型损坏时停止发布。
+
+已有但位于软件目录之外的 Python/nnUNet 虚拟环境，可将 `python.exe` 完整路径或环境目录
+逐行写入 `%LOCALAPPDATA%\CT身体成分分析系统\python-environments.txt`。软件会验证其中环境，
+只有 nnUNet、PyTorch 和实际推理设备检查通过后才会复用；失效路径会被忽略。
+
+若 Windows 显示“Internet 安全设置阻止打开”，这是下载 ZIP 的来源标记，不是软件联网要求。
+按[Windows 首次运行说明](docs/windows-first-run.md)解除 ZIP 锁定后重新解压即可。
 
 ## 注意事项
 

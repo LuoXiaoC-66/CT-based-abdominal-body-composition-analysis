@@ -27,7 +27,7 @@ from app.constants import APP_DIR
 from app.models_config import BODY_MODEL, MUSCLE_MODEL, models_ready
 from app.seg_env import (
     RUNTIME_PYTHON, check_python, current_python_has_nnunet,
-    find_python_with_nnunet, setup_nnunet_env,
+    ensure_runtime_dependencies, find_python_with_nnunet, setup_nnunet_env,
 )
 from app.segmentation import predict_two_models
 from app.style import make_button
@@ -50,6 +50,10 @@ class EnvDetectWorker(QThread):
                 res = (None, mode) if ok else None
             else:
                 res = find_python_with_nnunet()
+            if res and res[0]:
+                ok, _error = ensure_runtime_dependencies(res[0])
+                if not ok:
+                    res = None
         except Exception:  # noqa: BLE001
             res = None
         self.result.emit(res)

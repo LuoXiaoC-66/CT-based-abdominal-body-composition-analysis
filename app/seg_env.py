@@ -319,6 +319,49 @@ def check_python(python_path, timeout: int = 240):
     return False, ""
 
 
+def _runtime_missing_packages(python_path):
+    """Return small inference dependencies missing from an otherwise usable env."""
+    code = (
+        "missing=[]\n"
+        "try:\n import pydicom; from pydicom import Dataset\n"
+        "except Exception: missing.append('pydicom')\n"
+        "try:\n import SimpleITK\n"
+        "except Exception: missing.append('SimpleITK')\n"
+        "print(' '.join(missing))"
+    )
+    try:
+        result = subprocess.run(
+            [str(python_path), "-c", code], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60, creationflags=_flags())
+        if result.returncode != 0:
+            return ["pydicom", "SimpleITK"]
+        return [item for item in result.stdout.strip().split() if item]
+    except Exception:
+        return ["pydicom", "SimpleITK"]
+
+
+def ensure_runtime_dependencies(python_path, log=None, should_stop=None):
+    """Repair only missing lightweight inference packages in an existing env."""
+    if not Path(python_path).is_file():
+        # Test doubles and deferred paths are not real environments yet.
+        return True, ""
+    missing = _runtime_missing_packages(python_path)
+    if not missing:
+        return True, ""
+    if log:
+        log("已有 nnUNet 环境缺少：{}，正在补齐，不会重新安装 PyTorch。".format(
+            ", ".join(missing)))
+    ok, error = _pip_install(
+        str(python_path), missing, log or (lambda _: None), should_stop,
+        indexes=[PIP_MIRROR] if PIP_MIRROR else [""])
+    if not ok:
+        return False, f"补齐推理依赖失败：{error}"
+    remaining = _runtime_missing_packages(python_path)
+    if remaining:
+        return False, "依赖安装后仍缺少：" + ", ".join(remaining)
+    return True, ""
+
+
 def find_python_with_nnunet(timeout: int = 240):
     """扫描本机候选 Python，返回第一个装有 nnUNet 的 (python路径, 'GPU'/'CPU')；找不到返回 None。"""
     # Prefer bundled GPU inference, then any compatible local GPU environment,
@@ -780,6 +823,9 @@ def setup_nnunet_env(log_cb=None, should_stop=None):
     existing = find_python_with_nnunet()
     if existing and (existing[1] == "GPU" or not has_gpu):
         py, mode = existing
+        deps_ok, deps_error = ensure_runtime_dependencies(py, log, should_stop)
+        if not deps_ok:
+            return fail(deps_error)
         log(f"检测到本机已有可用的 nnUNet 环境：{py}（{mode}）")
         log("无需安装，将直接使用该环境。")
         return True, py, ""

@@ -63,6 +63,16 @@ def main():
         from app import seg_env
         check("未随包提供运行时时返回空", seg_env.bundled_python() is None
               or Path(seg_env.bundled_python()).is_file())
+        fake_dep_python = tmp / "fake-python.exe"
+        fake_dep_python.touch()
+        with patch.object(seg_env, "_runtime_missing_packages",
+                          side_effect=[["pydicom"], []]), \
+                patch.object(seg_env, "_pip_install", return_value=(True, "")) as pip_install:
+            deps_ok, deps_error = seg_env.ensure_runtime_dependencies(
+                fake_dep_python, lambda _: None)
+        check("已有环境缺少 pydicom 时只补装缺失依赖",
+              deps_ok and not deps_error and pip_install.call_count == 1
+              and "pydicom" in pip_install.call_args.args[1], deps_error)
         download_target = tmp / "https_fallback.zip"
         def fake_powershell_download(url, destination, log, should_stop=None):
             Path(destination).write_bytes(b"downloaded")
